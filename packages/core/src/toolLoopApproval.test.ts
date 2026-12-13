@@ -1,7 +1,7 @@
 // The approval gate in the conversation loop: a run without `approval` unchanged, the approval instructions the model
-// reads, a card approved, declined, left to expire or stopped, a kind approved for the conversation, a read only
-// tool, the Auto classifier's allow and block with its fallback to Ask after 3 blocks in a row or 20 in the
-// conversation, a blocked call allowed anyway, and a deny rule in Trust.
+// reads, a card approved, declined, left to expire or stopped, a delay longer than a timer holds, a kind approved for
+// the conversation, a read only tool, the Auto classifier's allow and block with its fallback to Ask after 3 blocks in
+// a row or 20 in the conversation, a blocked call allowed anyway, and a deny rule in Trust.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -70,6 +70,7 @@ function answering(policy: ApprovalPolicy, answers: (ApprovalAnswer | 'never')[]
   return { approval, cards, updates };
 }
 
+const MINUTE = 60_000;
 const QUESTION: ChatMessage[] = [{ role: 'system', content: 'You sell books.' }, { role: 'user', content: 'Order it' }];
 
 test('a run without `approval` runs the call at once and adds no instructions', async () => {
@@ -122,6 +123,18 @@ test('a card left unanswered past the delay counts as declined', async () => {
   assert.equal(ran.length, 0);
   assert.deepEqual(updates, ['o1:expired']);
   assert.match(String(requests[1].messages.at(-1)?.content), /did not answer the approval card within 1 minute,/);
+});
+
+test('a delay longer than a timer holds, Infinity included, keeps the card waiting for the visitor', async () => {
+  for (const timeoutMs of [Infinity, 30 * 24 * 60 * MINUTE]) {
+    const { tools, ran } = bookshop();
+    const { session } = playedSession([calling(ORDER), says('Ordered.')]);
+    const { approval, updates } = answering({ mode: 'ask', timeoutMs });
+    approval.ask = () => new Promise((resolve) => setTimeout(() => resolve('approve'), 20));
+    await runConversation({ session, tools, messages: QUESTION, approval });
+    assert.deepEqual(updates, ['o1:approved'], `timeoutMs ${timeoutMs}`);
+    assert.equal(ran.length, 1);
+  }
 });
 
 test('a Stop while a card waits ends the conversation at once and runs nothing', async () => {

@@ -42,6 +42,11 @@ export interface GateContext {
 
 const MINUTE = 60_000;
 
+// The longest delay a timer holds. setTimeout reads its delay as a 32 bit signed integer, in browsers and in Node,
+// and fires a longer one, Infinity included, at once, so a site that asked a card to wait 30 days or forever saw it
+// expire in a millisecond.
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
 export const DENIED = toolError('this site does not allow this action, so it did not run');
 export const DECLINED = toolError(
   'the visitor declined this action, so it did not run. Call it again only if the visitor asks you to.',
@@ -73,7 +78,7 @@ function policyNow({ policy }: ConversationApproval, memory: ApprovalMemory): Ap
 async function answerWithin(answer: Promise<ApprovalAnswer>, timeoutMs: number, signal?: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<'expired'>((resolve) => {
-    timer = setTimeout(() => resolve('expired'), timeoutMs);
+    timer = setTimeout(() => resolve('expired'), Math.min(timeoutMs, LONGEST_TIMER_MS));
   });
   try {
     return await untilStopped(Promise.race([answer, expiry]), signal);
