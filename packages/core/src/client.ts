@@ -309,12 +309,12 @@ export class AiConnect {
    * with the signal's reason as soon as it aborts.
    */
   settledState(signal?: AbortSignal): Promise<ConnectionState> {
-    return untilStopped(this.settledReads(), signal);
+    return untilStopped(this.settledReads(signal), signal);
   }
 
-  private async settledReads(): Promise<ConnectionState> {
+  private async settledReads(signal?: AbortSignal): Promise<ConnectionState> {
     for (;;) {
-      const state = await this.settledStatus();
+      const state = await this.settledStatus(signal);
       if (state.status !== 'connected' || !state.account) {
         return state;
       }
@@ -325,17 +325,24 @@ export class AiConnect {
     }
   }
 
-  private settledStatus(): Promise<ConnectionState> {
-    if (!SETTLING.has(this.current.status)) {
+  // An aborted wait releases its subscription at once, since the wallet may never answer the approval. Its promise
+  // is left unsettled, and untilStopped has rejected the caller's.
+  private settledStatus(signal?: AbortSignal): Promise<ConnectionState> {
+    if (!SETTLING.has(this.current.status) || signal?.aborted) {
       return Promise.resolve(this.current);
     }
     return new Promise((resolve) => {
+      const release = () => {
+        unsubscribe();
+        signal?.removeEventListener('abort', release);
+      };
       const unsubscribe = this.subscribe((state) => {
         if (!SETTLING.has(state.status)) {
-          unsubscribe();
+          release();
           resolve(state);
         }
       });
+      signal?.addEventListener('abort', release, { once: true });
     });
   }
 

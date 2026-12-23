@@ -159,3 +159,38 @@ test('without a web account signed in, picking it changes nothing', async () => 
   assert.equal(answering(client.state), 'Claude');
   assert.equal(stored.size, 0);
 });
+
+test('an aborted or already stopped wait releases its subscription while the wallet is still asking', async () => {
+  const approval = Promise.withResolvers<WalletLink>();
+  const asked = Promise.withResolvers<void>();
+  pageWithWallet(new Map(), { connected: false }, () => {
+    asked.resolve();
+    return approval.promise;
+  });
+  const client = new AiConnect();
+  await client.settledState();
+  const connecting = client.connect();
+  await asked.promise;
+  let active = 0;
+  const subscribe = client.subscribe.bind(client);
+  client.subscribe = (listener) => {
+    active++;
+    const stop = subscribe(listener);
+    return () => {
+      active--;
+      stop();
+    };
+  };
+  const controller = new AbortController();
+  const waiting = client.settledState(controller.signal);
+  const other = client.settledState();
+  controller.abort();
+  await assert.rejects(waiting, (error) => error === controller.signal.reason);
+  await assert.rejects(client.settledState(controller.signal), (error) => error === controller.signal.reason);
+  const retained = active;
+  approval.resolve(CLAUDE);
+  await connecting;
+  assert.equal((await other).status, 'connected');
+  assert.equal(retained, 1);
+  assert.equal(active, 0);
+});
