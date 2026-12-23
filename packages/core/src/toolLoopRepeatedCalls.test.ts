@@ -134,3 +134,28 @@ test('the next question gets a new card for a call the visitor declined before',
   assert.equal(cards.length, 2);
   assert.equal(ran.length, 1);
 });
+
+test('a failed second factor is not a decline, so the repeated call gets a new card', async () => {
+  const { tools, ran } = shop();
+  const codes = ['0000', '1234'];
+  const cards: string[] = [];
+  const approval: ConversationApproval = {
+    policy: {
+      mode: 'ask', rules: [{ tool: 'refund_order', effect: 'verify' }], factor: 'code',
+      verifyAction: async ({ code }) => {
+        if (code !== '1234') {
+          throw new Error('Wrong code');
+        }
+        return 'token';
+      },
+    },
+    ask: async (request) => {
+      cards.push(request.call.id);
+      return { code: codes.shift() ?? '' };
+    },
+  };
+  const replies = [calling(REFUND), calling({ ...REFUND, id: 'c2' })];
+  await runConversation({ session: played(replies), tools, messages: QUESTION, approval });
+  assert.deepEqual(cards, ['c1', 'c2']);
+  assert.deepEqual(ran, ['c2']);
+});

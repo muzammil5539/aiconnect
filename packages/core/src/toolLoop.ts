@@ -16,10 +16,10 @@
 // read once where the loop reads the answer, and a call with any other value reads a tool error (toolArguments.ts).
 
 import { answerPiece } from './answerSteps.ts';
-import { DECLINED, DENIED, expired, gateToolCall, memoryOf } from './approval/approvalGate.ts';
+import { DENIED, gateToolCall, memoryOf } from './approval/approvalGate.ts';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { withApprovalInstructions } from './approval/approvalInstructions.ts';
-import { checkApprovalPolicy, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval/approvalPolicy.ts';
+import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
 import { readChangesData, withChangesDataArgument } from './approval/readOnlyClaim.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
 import { eitherSignal } from './eitherSignal.ts';
@@ -306,8 +306,7 @@ async function approvalOf(
   if (outcome.refusal !== DENIED) {
     run.watch?.toolCalled();
   }
-  const timeoutMs = options.approval.policy.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
-  if (outcome.refusal === DECLINED || outcome.refusal === expired(timeoutMs)) {
+  if (outcome.turnedDown) {
     run.turnedDown.set(action, outcome.refusal);
   }
   return { refusal: refusalMessage(call, outcome.refusal) };
