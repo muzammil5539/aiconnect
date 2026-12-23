@@ -16,10 +16,10 @@
 // read once where the loop reads the answer, and a call with any other value reads a tool error (toolArguments.ts).
 
 import { answerPiece } from './answerSteps.ts';
-import { DENIED, gateToolCall, memoryOf } from './approval/approvalGate.ts';
+import { DECLINED, DENIED, expired, gateToolCall, memoryOf } from './approval/approvalGate.ts';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { withApprovalInstructions } from './approval/approvalInstructions.ts';
-import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
+import { checkApprovalPolicy, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval/approvalPolicy.ts';
 import { readChangesData, withChangesDataArgument } from './approval/readOnlyClaim.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
 import { eitherSignal } from './eitherSignal.ts';
@@ -96,6 +96,8 @@ export interface ConversationRun {
   approvalMemory?: ApprovalMemory;
   signal?: AbortSignal;
   watch?: StreamWatch;
+  // The calls the visitor declined or let expire in this run, with the refusal each one read.
+  turnedDown: Map<string, string>;
 }
 
 // The text is joined as the page joins it, with `answerPiece` and the same tool calls. Read end to end, a
@@ -141,7 +143,7 @@ function startRun(options: ConversationOptions): ConversationRun {
   const history = approval ? withApprovalInstructions(options.messages) : options.messages;
   const approvalMemory = approval ? memoryOf(approval) : undefined;
   if (!guard) {
-    return { options, history, added: [], approvalMemory, signal: options.signal };
+    return { options, history, added: [], turnedDown: new Map(), approvalMemory, signal: options.signal };
   }
   guard.remember(options.messages);
   const question = options.messages.findLast((message) => message.role === 'user');
@@ -152,7 +154,7 @@ function startRun(options: ConversationOptions): ConversationRun {
   const cut = new AbortController();
   const signal = eitherSignal(options.signal, cut.signal);
   const watch = watchStream(guard, options.onText, () => cut.abort());
-  return { options, history, added: [], approvalMemory, signal, watch };
+  return { options, history, added: [], turnedDown: new Map(), approvalMemory, signal, watch };
 }
 
 // The model receives each tool's name, description and input schema. A tool's title and annotations are for the
@@ -268,6 +270,11 @@ function refusalOf(call: ToolCall, offered: ToolDefinition[], count: AnswerCount
   return count.ran < count.limit ? null : refuse(TOO_MANY_CALLS);
 }
 
+// A call by its tool and arguments, whatever the order of their keys.
+const actionOf = (call: ToolCall): string => JSON.stringify([call.name, call.arguments], (_key, value: unknown) => (
+  isArgumentObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value
+));
+
 // What the approval gate settles for a call: the message the model reads in place of its run, or the run, with the
 // approval token of a call the visitor's factor confirmed. The gate reads the conversation as the site gave it, the
 // calls of this answer included.
@@ -281,6 +288,12 @@ async function approvalOf(
   if (!options.approval || !approvalMemory) {
     return {};
   }
+  // The visitor cannot write during a run, so a call they turned down and the model repeats gets no second card.
+  const action = actionOf(call);
+  const earlier = run.turnedDown.get(action);
+  if (earlier !== undefined) {
+    return { refusal: refusalMessage(call, earlier) };
+  }
   const outcome = await gateToolCall({
     approval: options.approval, memory: approvalMemory, classifier: options.approval.classifier ?? options.session,
     offered: tools.definitions, messages: [...options.messages, ...run.added, ...results], signal: run.signal,
@@ -292,6 +305,10 @@ async function approvalOf(
   // rule denied stays out of the page, as a call to a tool not offered does.
   if (outcome.refusal !== DENIED) {
     run.watch?.toolCalled();
+  }
+  const timeoutMs = options.approval.policy.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+  if (outcome.refusal === DECLINED || outcome.refusal === expired(timeoutMs)) {
+    run.turnedDown.set(action, outcome.refusal);
   }
   return { refusal: refusalMessage(call, outcome.refusal) };
 }
