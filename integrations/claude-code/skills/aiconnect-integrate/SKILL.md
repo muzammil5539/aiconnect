@@ -3,7 +3,7 @@ name: aiconnect-integrate
 description: Add AI Connect to a website so its AI features run on each visitor's own AI plan (ChatGPT, Claude, Gemini and others) through the AI Wallet browser extension or the TensorPass app, or on the visitor's OpenRouter or TensorPass account without them, with no API key on the server and no inference bill. Sets up the site's public TensorPass site key, which every site needs for the free answers, Sign in with TensorPass, Explore and the connector for Claude and ChatGPT, through the account MCP server at plan.tensorpass.app. Use when adding an AI chat, an AI mode or an assistant to a React, Next.js or plain JavaScript site with AI Connect, when moving a site that already uses the OpenAI SDK, the Anthropic SDK, Google Gen AI, the Vercel AI SDK, LangChain, LlamaIndex or Mastra onto the visitor's own AI, or when the user mentions AI Connect, AI Wallet, AiConnectProvider, AiChatPanel, AiChatPopup, AiChatInline, AiChatPage, AiSearch, aiconnect-chat, useAiChat, McpToolSource or aiconnect.fetch.
 metadata:
   author: TensorPass
-  version: "0.4.21"
+  version: "0.4.22"
 ---
 
 # Add AI Connect to a site
@@ -81,7 +81,7 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 
    A visitor who approved the site before is connected a moment after the page loads, with no click.
 
-4. Add an interface module where the AI feature goes. Each module runs the conversation on the visitor's AI, calls the site's MCP tools, streams the answer, shows each tool call while it runs, names the account that answers, offers Stop, and shows the connect or install step until the visitor's AI is connected. Pick the form that fits the site:
+4. Add an interface module where the AI feature goes. Each module uses the visitor's AI or the site's free answers. It calls the site's MCP tools, streams the answer, shows each tool call while it runs, names the account that answers and offers Stop. When neither can answer, it offers to connect. Pick the form that fits the site:
 
    | Form | Component |
    | --- | --- |
@@ -101,9 +101,9 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
    }
    ```
 
-   Every module takes `system`, `mcp` (or `tools`, a tool source built once outside render functions, such as `new McpToolSource('/api/mcp', 'My site', { fetch })` when the site's login is a bearer token the page must add to each request), `title`, `intro`, `placeholder`, `suggestions`, `toolLabels` (a plain name per tool), `renderToolResults(turn, { attachments })`, which draws a turn's tool results as the site's own cards and receives every file the visitor added so far (a card that sends a request with the visitor's photos reads them there), `credit`, the TensorPass mark and the line "AI features powered by TensorPass" under the question box in the page's language, linked to TensorPass with the site's host as the source and left out inside the TensorPass app's own browser, kept in Chrome on Android answered by the app (`credit={{ href }}` points the link at the site's own page; `<aiconnect-chat credit>` and `<aiconnect-search credit>` take it as an attribute), `footer`, the site's own line beside it such as a privacy note (nothing is drawn without it; `<aiconnect-chat>` takes a child with `slot="footer"`), and `attachments`, which lets the visitor drop, paste or attach images, PDFs and text files and dictate a question (`attachments={{}}` takes every kind; see `/docs/modules/attachments`). The panel, the popup and the full page also take `open`, `onOpenChange` and `hideLauncher`, for a site that opens them from a button of its own. On a phone the panel and the popup take the whole screen and hold the page's scroll and position while they are open, and the full page mode does so on every screen, so the site adds no scroll lock of its own around them. The provider's `locale` (`en`, `fr`, `he`) sets their language. Every chat keeps its conversation for the tab's visit, so the chat of the next page takes it back: give two chats of one page different forms or different instructions. See `/docs/modules`.
+   Every module takes `system`, `mcp` (or `tools`, a tool source built once outside render functions, such as `new McpToolSource('/api/mcp', 'My site', { fetch })` when the site's login is a bearer token the page must add to each request), `title`, `intro`, `placeholder`, `suggestions`, `toolLabels` (a plain name per tool), `renderToolResults(turn, { attachments })`, which draws a turn's tool results as the site's own cards and receives every file the visitor added so far (a card that sends a request with the visitor's photos reads them there), `credit`, the TensorPass mark and the line "AI features powered by TensorPass" under the question box in the page's language, linked to TensorPass with the site's host as the source and left out inside the TensorPass app's own browser, kept in Chrome on Android answered by the app (`credit={{ href }}` points the link at the site's own page; `<aiconnect-chat credit>` and `<aiconnect-search credit>` take it as an attribute), `footer`, the site's own line beside it such as a privacy note (nothing is drawn without it; `<aiconnect-chat>` takes a child with `slot="footer"`), and `attachments`, which lets the visitor drop, paste or attach images, PDFs and text files and dictate a question (`attachments={{}}` takes every kind; see `/docs/modules/attachments`). A file the visitor attaches, such as a list someone else wrote, can ask the model for a tool call, as a tool's result can, so a site that turns attachments on and has a tool that writes data or spends money needs an approval rule for that tool (step 9). The panel, the popup and the full page also take `open`, `onOpenChange` and `hideLauncher`, for a site that opens them from a button of its own. On a phone the panel and the popup take the whole screen and hold the page's scroll and position while they are open, and the full page mode does so on every screen, so the site adds no scroll lock of its own around them. The provider's `locale` (`en`, `fr`, `he`, `ar`, `zh`) sets their language. Every chat keeps its conversation for the tab's visit, so the chat of the next page takes it back: give two chats of one page different forms or different instructions. See `/docs/modules`.
 
-5. For an interface the modules do not cover, build it on `useAiChat` and `useAiConnect` instead.
+5. For an interface the modules do not cover, build it on `useAiChat` and `useAiConnect` instead. Use `answering` to show the form to visitors who can ask for free as well as those who connected their AI. Keep Stop available while `busy` is true, even when the last free answer brings the count to zero.
 
    ```tsx
    import { useState } from 'react';
@@ -116,7 +116,7 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 
    export function Chat() {
      const { openPicker } = useAiConnect();
-     const { turns, send, stop, busy, error, connected } = useAiChat({ system: SYSTEM, tools });
+     const { turns, send, stop, busy, error, answering, free } = useAiChat({ system: SYSTEM, tools });
      const [question, setQuestion] = useState('');
 
      const ask = (event: FormEvent<HTMLFormElement>) => {
@@ -125,9 +125,6 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
        setQuestion('');
      };
 
-     if (!connected) {
-       return <button type="button" onClick={openPicker}>Connect your AI</button>;
-     }
      return (
        <section>
          {turns.map((turn, index) => (
@@ -137,10 +134,16 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
            </article>
          ))}
          {error ? <p role="alert">{error}</p> : null}
-         <form onSubmit={ask}>
-           <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question" />
-           {busy ? <button type="button" onClick={stop}>Stop</button> : <button type="submit">Send</button>}
-         </form>
+         {free?.left ? <p role="status">Free answers left: {free.left}</p> : null}
+         {answering || busy ? (
+           <form onSubmit={ask}>
+             <input aria-label="Your question" value={question} disabled={busy} placeholder="Ask a question"
+               onChange={(event) => setQuestion(event.target.value)} />
+             {busy ? <button type="button" onClick={stop}>Stop</button> : <button type="submit">Send</button>}
+           </form>
+         ) : (
+           <button type="button" onClick={openPicker}>Connect your AI</button>
+         )}
        </section>
      );
    }
@@ -231,7 +234,7 @@ Without React, load the modules as Web Components with one script tag that carri
 <aiconnect-search mcp="/api/mcp" system="You answer questions about this site's catalog."></aiconnect-search>
 ```
 
-`<aiconnect-chat>` takes `variant` (`inline`, `panel`, `popup` or `page`), and both elements take `system`, `mcp`, `heading`, `intro`, `placeholder`, `suggestions` and `tool-labels` (JSON), `locale`, and `attachments` (alone for every kind, or the policy in JSON). A page that takes attachments serves `aiconnect-pdf.js` and `aiconnect-pcm-worklet.js` beside the elements script. The script is `dist/aiconnect-elements.js` of the npm package `@tensorpass/aiconnect-elements`, served by jsDelivr as above, or hosted with the site's files next to its source map. See `/docs/modules/web-components`.
+`<aiconnect-chat>` takes `variant` (`inline`, `panel`, `popup` or `page`), and both elements take `system`, `mcp`, `heading`, `intro`, `placeholder`, `suggestions` and `tool-labels` (JSON), `locale`, and `attachments` (alone for every kind, or the policy in JSON). A page that takes attachments serves `aiconnect-pdf.js` and `aiconnect-pcm-worklet.js` beside the elements script. A file the visitor attaches, such as a list someone else wrote, can ask the model for a tool call, as a tool's result can, so a page that takes attachments and has a tool that writes data or spends money needs an approval rule for that tool (step 9). The script is `dist/aiconnect-elements.js` of the npm package `@tensorpass/aiconnect-elements`, served by jsDelivr as above, or hosted with the site's files next to its source map. See `/docs/modules/web-components`.
 
 For an interface of its own, use the client directly: `client.subscribe(listener)` for the state, `client.connect()` to ask the wallet, and `runConversation` from `@tensorpass/aiconnect` to run the tool loop. See `/docs/quickstart/javascript`.
 
